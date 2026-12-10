@@ -1,0 +1,34 @@
+databases:
+  - name: jark-invoice-db
+    databaseName: jark_invoice_db
+    user: jark_invoice_db_user
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: 18
+
+services:
+  - type: web
+    name: jark-invoice-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: jark-invoice-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CLIENT_ORIGIN
+        value: https://jark-invoice.onrender.com
+
+  - type: static
+    name: jark-invoice
+    buildCommand: npm install && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: VITE_API_URL
+        value: https://jark-invoice-api.onrender.com
