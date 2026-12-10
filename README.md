@@ -14,7 +14,7 @@ Jark-Invoice is a secure invoicing workspace for freelancers and small businesse
 3. Create, edit, and archive client records.
 4. Create invoice drafts with multiple line items, quantity, unit price, discount, and tax.
 5. Let PostgreSQL calculate and persist invoice totals; browser calculations are estimates only.
-6. Review invoice details, mark drafts as sent, record fully paid invoices, and print/save invoice PDFs.
+6. Review invoice details, mark drafts as sent, record partial and full payments, and print/save invoice PDFs. Each invoice stores a snapshot of the sender and recipient details used at creation.
 7. View dashboard totals for invoiced, outstanding, paid, and overdue records.
 
 ## Local setup
