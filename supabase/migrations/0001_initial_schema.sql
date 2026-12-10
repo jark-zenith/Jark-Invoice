@@ -36,7 +36,8 @@ create table if not exists public.business_profiles (
   created_at timestamptz not null default timezone('utc', now()),
   updated_at timestamptz not null default timezone('utc', now()),
   constraint business_currency_format check (default_currency ~ '^[A-Z]{3}$'),
-  constraint business_invoice_prefix_length check (char_length(invoice_prefix) between 1 and 12)
+  constraint business_invoice_prefix_length check (char_length(invoice_prefix) between 1 and 12),
+  constraint business_profiles_id_owner_unique unique (id, user_id)
 );
 
 create table if not exists public.clients (
