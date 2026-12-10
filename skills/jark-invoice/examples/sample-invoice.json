@@ -1,0 +1,32 @@
+{
+  "invoice_number": "REPLACE-ME",
+  "issue_date": "YYYY-MM-DD",
+  "due_date": "YYYY-MM-DD",
+  "currency": "KES",
+  "status": "draft",
+  "issuer": {
+    "name": "REPLACE WITH BUSINESS NAME",
+    "email": "",
+    "phone": "",
+    "address": ""
+  },
+  "client": {
+    "name": "REPLACE WITH CLIENT NAME",
+    "company": "",
+    "email": "",
+    "address": ""
+  },
+  "items": [
+    {
+      "description": "REPLACE WITH REAL SERVICE OR PRODUCT",
+      "quantity": 1,
+      "unit_price": 0,
+      "discount_rate": 0,
+      "tax_rate": 0
+    }
+  ],
+  "amount_paid": 0,
+  "payment_terms": "",
+  "payment_instructions": "",
+  "notes": ""
+}
