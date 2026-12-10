@@ -1,146 +1,67 @@
-import { useState } from 'react'
-import { formatMoney } from './lib/money'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { supabase, hasSupabaseConfig } from './lib/supabase'
+import { formatMoney, calculateLineTotal } from './lib/money'
 
 type Page = 'Overview' | 'Invoices' | 'Clients' | 'Business profile'
+type Business = { id:string; business_name:string; email:string|null; phone:string|null; address:string|null; default_currency:string; invoice_prefix:string; payment_instructions:string|null; default_payment_terms:string|null }
+type Client = { id:string; client_name:string; company_name:string|null; email:string|null; phone:string|null; billing_address:string|null; notes:string|null }
+type Item = { id?:string; invoice_id?:string; description:string; quantity:number; unit_price:number; discount_rate:number; tax_rate:number; line_total?:number }
+type Invoice = { id:string; invoice_number:string; issue_date:string; due_date:string|null; currency:string; status:string; subtotal:number; discount_total:number; tax_total:number; total:number; amount_paid:number; notes:string|null; payment_instructions:string|null; client_id:string; items:Item[] }
+const pages:Page[]=['Overview','Invoices','Clients','Business profile']
+const today=new Date().toISOString().slice(0,10)
+const blankItem=():Item=>({description:'',quantity:1,unit_price:0,discount_rate:0,tax_rate:0})
+const err=(e:unknown)=>e instanceof Error?e.message:'Something went wrong. Please try again.'
+const cap=(s:string)=>s.charAt(0).toUpperCase()+s.slice(1)
+const date=(s:string)=>new Intl.DateTimeFormat('en-KE',{day:'numeric',month:'short',year:'numeric'}).format(new Date(s+'T00:00:00'))
 
-const navigation: { label: Page; icon: string }[] = [
-  { label: 'Overview', icon: '◫' },
-  { label: 'Invoices', icon: '▤' },
-  { label: 'Clients', icon: '♙' },
-  { label: 'Business profile', icon: '⚙' },
-]
-
-function App() {
-  const [page, setPage] = useState<Page>('Overview')
-  const [menuOpen, setMenuOpen] = useState(false)
-
-  const goTo = (next: Page) => {
-    setPage(next)
-    setMenuOpen(false)
-  }
-
-  return (
-    <div className="app-shell">
-      <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
-        <a className="brand" href="#" onClick={(event) => { event.preventDefault(); goTo('Overview') }}>
-          <span className="brand-mark">J</span>
-          <span className="brand-copy"><strong>jark<span>.</span></strong><small>INVOICE</small></span>
-        </a>
-
-        <div className="workspace-label">WORKSPACE</div>
-        <div className="workspace-card">
-          <div className="workspace-avatar">J</div>
-          <div className="workspace-copy"><strong>My business</strong><span>Personal workspace</span></div>
-          <span className="workspace-chevron">⌄</span>
-        </div>
-
-        <div className="nav-label">MENU</div>
-        <nav className="main-nav" aria-label="Main navigation">
-          {navigation.map((item) => (
-            <button
-              className={`nav-item ${page === item.label ? 'active' : ''}`}
-              key={item.label}
-              onClick={() => goTo(item.label)}
-              type="button"
-            >
-              <span className="nav-icon">{item.icon}</span>
-              <span>{item.label}</span>
-              {item.label === 'Invoices' && <span className="nav-count">0</span>}
-            </button>
-          ))}
-        </nav>
-
-        <div className="sidebar-bottom">
-          <div className="help-card">
-            <div className="help-icon">✳</div>
-            <strong>A clearer way to bill.</strong>
-            <p>Create professional invoices and keep every client record in one place.</p>
-          </div>
-          <div className="user-row">
-            <div className="user-avatar">JP</div>
-            <div className="user-copy"><strong>Jark workspace</strong><span>Account setup pending</span></div>
-            <span className="user-menu">•••</span>
-          </div>
-        </div>
-      </aside>
-
-      {menuOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
-
-      <main className="main-area">
-        <header className="topbar">
-          <button className="mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}>☰</button>
-          <div className="breadcrumb">Workspace <span>/</span> <strong>{page}</strong></div>
-          <div className="topbar-right">
-            <span className="status-pill"><i /> Setup in progress</span>
-            <button className="icon-button" aria-label="Help">?</button>
-          </div>
-        </header>
-
-        <div className="page-content">
-          {page === 'Overview' && <Overview onNavigate={goTo} />}
-          {page === 'Invoices' && <EmptyPage title="Your invoices" eyebrow="BILLING" description="Every invoice you create will appear here. Start with a draft, review the details, then export a professional PDF." action="Create your first invoice" onAction={() => goTo('Business profile')} />}
-          {page === 'Clients' && <EmptyPage title="Your clients" eyebrow="RELATIONSHIPS" description="Keep client names and billing details organised. You will be able to select a saved client when preparing an invoice." action="Set up your business first" onAction={() => goTo('Business profile')} />}
-          {page === 'Business profile' && <BusinessSetup />}
-        </div>
-        <footer className="footer"><span>Jark-Invoice <span className="footer-dot">·</span> First release foundation</span><span>Built for clear, accurate billing.</span></footer>
-      </main>
-    </div>
-  )
+export default function App(){
+ const [session,setSession]=useState<Session|null>(null),[ready,setReady]=useState(false),[page,setPage]=useState<Page>('Overview'),[menu,setMenu]=useState(false)
+ const [business,setBusiness]=useState<Business|null>(null),[clients,setClients]=useState<Client[]>([]),[invoices,setInvoices]=useState<Invoice[]>([])
+ const [loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
+ const [modal,setModal]=useState<'client'|'invoice'|'preview'|null>(null),[editing,setEditing]=useState<Client|null>(null),[selected,setSelected]=useState<Invoice|null>(null)
+ useEffect(()=>{if(!supabase){setReady(true);return} supabase.auth.getSession().then(({data})=>{setSession(data.session);setReady(true)});const {data}=supabase.auth.onAuthStateChange((_e,s)=>setSession(s));return()=>data.subscription.unsubscribe()},[])
+ useEffect(()=>{if(session)void load();else{setBusiness(null);setClients([]);setInvoices([])}},[session])
+ async function load(){if(!supabase)return;setLoading(true);setError('');try{
+  const [b,c,i]=await Promise.all([supabase.from('business_profiles').select('*').maybeSingle(),supabase.from('clients').select('*').is('archived_at',null).order('client_name'),supabase.from('invoices').select('*').order('issue_date',{ascending:false})])
+  if(b.error)throw b.error;if(c.error)throw c.error;if(i.error)throw i.error
+  const rows=(i.data??[]) as Omit<Invoice,'items'>[];let its:Item[]=[]
+  if(rows.length){const r=await supabase.from('invoice_items').select('*').in('invoice_id',rows.map(x=>x.id)).order('sort_order');if(r.error)throw r.error;its=(r.data??[]) as Item[]}
+  setBusiness(b.data as Business|null);setClients((c.data??[]) as Client[]);setInvoices(rows.map(x=>({...x,items:its.filter(y=>y.invoice_id===x.id)})) as Invoice[])
+ }catch(e){setError(err(e))}finally{setLoading(false)}}
+ const go=(p:Page)=>{setPage(p);setMenu(false);setNotice('')}
+ if(!hasSupabaseConfig)return <div className="auth-shell"><div className="auth-card"><Brand/><div className="eyebrow">BACKEND CONNECTION</div><h1>Your workspace is almost ready.</h1><p className="page-lead">The interface is ready. Connect the dedicated Supabase project in Render with the public URL and publishable key.</p><div className="code-panel">VITE_SUPABASE_URL<br/>VITE_SUPABASE_ANON_KEY</div><p className="muted-small">Never place a service-role or secret key in browser configuration.</p></div></div>
+ if(!ready)return <div className="loading-screen"><Brand/>Preparing your workspace…</div>
+ if(!session)return <Auth/>
+ const active=invoices.filter(x=>x.status!=='cancelled'),sum=(xs:Invoice[],f:(x:Invoice)=>number)=>xs.reduce((a,x)=>a+f(x),0)
+ const total=sum(active,x=>Number(x.total)),outstanding=sum(active.filter(x=>['sent','overdue'].includes(x.status)),x=>Math.max(0,Number(x.total)-Number(x.amount_paid))),paid=sum(active,x=>Number(x.amount_paid)),overdue=active.filter(x=>x.status==='overdue'||(x.status==='sent'&&x.due_date&&x.due_date<today)).length
+ return <div className="app-shell"><aside className={'sidebar '+(menu?'sidebar-open':'')}><Brand/><div className="workspace-label">WORKSPACE</div><div className="workspace-card"><div className="workspace-avatar">{business?.business_name?.[0]??'J'}</div><div className="workspace-copy"><strong>{business?.business_name??'Your business'}</strong><span>{session.user.email}</span></div></div><div className="nav-label">MENU</div><nav className="main-nav">{pages.map((p,i)=><button key={p} className={'nav-item '+(page===p?'active':'')} onClick={()=>go(p)}><span className="nav-icon">{['⌂','▤','♙','⚙'][i]}</span>{p}{p==='Invoices'&&<span className="nav-count">{invoices.length}</span>}</button>)}</nav><div className="sidebar-bottom"><div className="help-card"><div className="help-icon">✳</div><strong>Billing, made clearer.</strong><p>Professional invoices and organised client records, in one place.</p></div><div className="user-row"><div className="user-avatar">{session.user.email?.[0].toUpperCase()}</div><div className="user-copy"><strong>{session.user.email}</strong><span>Secure account</span></div><button className="user-menu" onClick={()=>void supabase?.auth.signOut()} title="Sign out">↗</button></div></div></aside>
+ {menu&&<button className="mobile-scrim" onClick={()=>setMenu(false)} aria-label="Close menu"/>}
+ <main className="main-area"><header className="topbar"><button className="mobile-menu" onClick={()=>setMenu(true)} aria-label="Open menu">☰</button><div className="breadcrumb">Workspace <span>/</span> <strong>{page}</strong></div><div className="topbar-right"><span className="status-pill"><i className={business?'ready':''}/>{business?'Workspace ready':'Setup needed'}</span></div></header><div className="page-content">
+ {error&&<Alert type="error" text={error} close={()=>setError('')}/ >}{notice&&<Alert type="success" text={notice} close={()=>setNotice('')}/ >}{loading&&<div className="loading-line">Syncing your records…</div>}
+ {!business?<BusinessForm onSaved={async()=>{await load();setNotice('Business profile saved.')}}/>:
+ page==='Overview'?<><div className="welcome-row"><div><div className="eyebrow">YOUR WORKSPACE</div><h1>Good work deserves<br className="mobile-break"/> a clear invoice.</h1><p className="page-lead">Welcome back to {business.business_name}. Here's where your billing stands.</p></div><button className="primary-button" onClick={()=>go('Invoices')}>＋ Create invoice</button></div><div className="section-heading"><div><h2>At a glance</h2><p>Live totals from your saved invoices.</p></div><span className="period-label">ALL TIME</span></div><div className="stats-grid"><Stat label="Total invoiced" value={formatMoney(total,business.default_currency)} note="Across active invoices" icon="↗"/><Stat label="Outstanding" value={formatMoney(outstanding,business.default_currency)} note="Awaiting payment" icon="◷"/><Stat label="Paid" value={formatMoney(paid,business.default_currency)} note="Payments recorded" icon="✓"/><Stat label="Overdue" value={String(overdue)} note="Past their due date" icon="!"/></div><section className="content-card"><div className="card-heading"><div><h2>Recent invoices</h2><p>Your latest billing activity.</p></div><button className="quiet-button" onClick={()=>go('Invoices')}>View all →</button></div>{invoices.length?<InvoiceTable rows={invoices.slice(0,5)} clients={clients} currency={business.default_currency} open={x=>{setSelected(x);setModal('preview')}}/>:<Empty title="No invoices yet" description="Create your first draft, review it, then print or save it as a PDF." action="Create first invoice" click={()=>go('Invoices')}/>}</section><div className="quick-row"><Quick title="Clients" text="Manage people and businesses you bill." click={()=>go('Clients')}/><Quick title="Business profile" text="Update sender details and invoice defaults." click={()=>go('Business profile')}/></div></>:
+ page==='Invoices'?<div className="subpage"><div className="page-title-row"><div><div className="eyebrow">BILLING</div><h1>Your invoices</h1><p className="page-lead">Create, review, and track every invoice in one place.</p></div><button className="primary-button" onClick={()=>setModal('invoice')}>＋ New invoice</button></div><InvoiceList invoices={invoices} clients={clients} currency={business.default_currency} open={x=>{setSelected(x);setModal('preview')}} create={()=>setModal('invoice')}/></div>:
+ page==='Clients'?<div className="subpage"><div className="page-title-row"><div><div className="eyebrow">RELATIONSHIPS</div><h1>Your clients</h1><p className="page-lead">Keep billing contacts organised and ready for your next invoice.</p></div><button className="primary-button" onClick={()=>{setEditing(null);setModal('client')}}>＋ Add client</button></div><section className="content-card">{clients.length?<div className="client-list">{clients.map(c=><div className="client-row" key={c.id}><div className="client-avatar">{c.client_name[0].toUpperCase()}</div><div className="client-main"><strong>{c.client_name}</strong><span>{c.company_name||c.email||'No company or email added'}</span></div><div className="client-contact">{c.email||'—'}<small>{c.phone||''}</small></div><div className="row-actions"><button onClick={()=>{setEditing(c);setModal('client')}}>Edit</button><button onClick={async()=>{if(!supabase||!confirm('Archive this client? Existing invoices remain unchanged.'))return;const r=await supabase.from('clients').update({archived_at:new Date().toISOString()}).eq('id',c.id);if(r.error)setError(r.error.message);else{await load();setNotice('Client archived.')}}}>Archive</button></div></div>)}</div>:<Empty title="No clients yet" description="Add your first client. Their billing details will be available when you create an invoice." action="Add first client" click={()=>{setEditing(null);setModal('client')}}/>}</section></div>:
+ <BusinessSettings business={business} saved={async()=>{await load();setNotice('Business profile updated.')}}/>}
+ </div><footer className="footer"><span>Jark-Invoice · Phase One</span><span>Clear records. Confident billing.</span></footer></main>
+ {modal==='client'&&<ClientModal client={editing} close={()=>setModal(null)} saved={async()=>{setModal(null);await load();setNotice('Client record saved.')}}/>}
+ {modal==='invoice'&&business&&<InvoiceModal business={business} clients={clients} number={business.invoice_prefix+'-'+String(invoices.length+1).padStart(4,'0')} close={()=>setModal(null)} saved={async()=>{setModal(null);await load();setPage('Invoices');setNotice('Invoice draft created. Review it before sending.')}}/>}
+ {modal==='preview'&&selected&&<Preview invoice={selected} business={business} client={clients.find(x=>x.id===selected.client_id)} close={()=>setModal(null)} changed={async s=>{setModal(null);await load();setNotice(s)}}/>}
+ </div>
 }
 
-function Overview({ onNavigate }: { onNavigate: (page: Page) => void }) {
-  return (
-    <>
-      <div className="welcome-row">
-        <div>
-          <div className="eyebrow">YOUR WORKSPACE</div>
-          <h1>Good work deserves<br className="mobile-break" /> a clear invoice.</h1>
-          <p className="page-lead">A simple place to create, manage, and keep track of your billing.</p>
-        </div>
-        <button className="primary-button" onClick={() => onNavigate('Business profile')}><span>＋</span> Set up your business</button>
-      </div>
-
-      <section className="setup-banner">
-        <div className="setup-symbol">✦</div>
-        <div className="setup-copy">
-          <strong>Let's get your workspace ready</strong>
-          <p>Add your business details first. They will appear automatically on the invoices you create.</p>
-          <button className="text-link" onClick={() => onNavigate('Business profile')}>Complete business profile <span>→</span></button>
-        </div>
-        <div className="setup-progress"><span>0%</span><div><i /></div><small>0 of 4 steps</small></div>
-      </section>
-
-      <div className="section-heading"><div><h2>At a glance</h2><p>Your billing activity will appear here.</p></div><span className="period-label">ALL TIME <span>⌄</span></span></div>
-      <section className="stats-grid">
-        <StatCard label="Total invoiced" value={formatMoney(0)} note="Across all invoices" icon="↗" />
-        <StatCard label="Outstanding" value={formatMoney(0)} note="Awaiting payment" icon="◷" />
-        <StatCard label="Paid" value={formatMoney(0)} note="Payments received" icon="✓" />
-        <StatCard label="Overdue" value="0" note="Invoices past due" icon="!" />
-      </section>
-
-      <section className="content-card">
-        <div className="card-heading"><div><h2>Recent invoices</h2><p>Your latest billing activity.</p></div><button className="quiet-button" onClick={() => onNavigate('Invoices')}>View all <span>→</span></button></div>
-        <div className="empty-state">
-          <div className="empty-art"><div className="paper"><span /><span /><span /><b /></div><div className="empty-plus">＋</div></div>
-          <strong>No invoices yet</strong>
-          <p>Your invoices will show up here once you create the first one.</p>
-          <button className="secondary-button" onClick={() => onNavigate('Business profile')}>Get started <span>→</span></button>
-        </div>
-      </section>
-    </>
-  )
-}
-
-function StatCard({ label, value, note, icon }: { label: string; value: string; note: string; icon: string }) {
-  return <article className="stat-card"><div className="stat-top"><span>{label}</span><i>{icon}</i></div><strong>{value}</strong><small>{note}</small></article>
-}
-
-function EmptyPage({ title, eyebrow, description, action, onAction }: { title: string; eyebrow: string; description: string; action: string; onAction: () => void }) {
-  return <div className="subpage"><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p className="page-lead">{description}</p><div className="content-card subpage-card"><div className="empty-state"><div className="empty-art"><div className="paper"><span /><span /><span /><b /></div><div className="empty-plus">＋</div></div><strong>Nothing here yet</strong><p>This space will fill up as you use Jark-Invoice.</p><button className="secondary-button" onClick={onAction}>{action} <span>→</span></button></div></div></div>
-}
-
-function BusinessSetup() {
-  return <div className="subpage"><div className="eyebrow">WORKSPACE SETTINGS</div><h1>Business profile</h1><p className="page-lead">These details will be used as the default sender information on your invoices.</p><div className="content-card setup-form-card"><div className="form-intro"><div className="form-icon">⌂</div><div><h2>Business details</h2><p>Business profile editing will be connected to your secure account in the next implementation step.</p></div></div><div className="notice"><span>i</span><p><strong>Setup foundation</strong><br />The database and authentication layer are not connected yet. No business information is being collected or saved on this screen.</p></div><div className="form-preview"><div><label>Business name</label><div className="field-placeholder">Your registered or trading name</div></div><div><label>Business email</label><div className="field-placeholder">name@business.com</div></div><div><label>Preferred currency</label><div className="field-placeholder">KES — Kenyan Shilling</div></div><div><label>Business address</label><div className="field-placeholder">Street, town, country</div></div></div><span className="disabled-note">Profile form unlocks after authentication is configured.</span></div></div>
-}
-
-export default App
+function Brand(){return <a className="brand" href="#" onClick={e=>e.preventDefault()}><span className="brand-mark">J</span><span className="brand-copy"><strong>jark<span>.</span></strong><small>INVOICE</small></span></a>}
+function Alert({type,text,close}:{type:string;text:string;close:()=>void}){return <div className={'alert '+(type==='error'?'error-alert':'success-alert')}>{text}<button onClick={close}>×</button></div>}
+function Stat({label,value,note,icon}:{label:string;value:string;note:string;icon:string}){return <article className="stat-card"><div className="stat-top"><span>{label}</span><i>{icon}</i></div><strong>{value}</strong><small>{note}</small></article>}
+function Empty({title,description,action,click}:{title:string;description:string;action:string;click:()=>void}){return <div className="empty-state"><div className="empty-art"><div className="paper"><span/><span/><span/><b/></div><div className="empty-plus">＋</div></div><strong>{title}</strong><p>{description}</p><button className="secondary-button" onClick={click}>{action} →</button></div>}
+function Quick({title,text,click}:{title:string;text:string;click:()=>void}){return <div className="quick-card"><span className="quick-icon">✦</span><div><strong>{title}</strong><p>{text}</p></div><button onClick={click}>Open →</button></div>}
+function Auth(){const [mode,setMode]=useState<'login'|'signup'>('login'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[info,setInfo]=useState('');async function submit(e:FormEvent){e.preventDefault();if(!supabase)return;setBusy(true);setError('');setInfo('');const r=mode==='login'?await supabase.auth.signInWithPassword({email,password}):await supabase.auth.signUp({email,password});if(r.error)setError(r.error.message);else if(mode==='signup'&&!r.data.session)setInfo('Account created. Check your email to confirm, then sign in.');setBusy(false)}return <div className="auth-shell"><div className="auth-card"><Brand/><div className="eyebrow">YOUR BILLING WORKSPACE</div><h1>{mode==='login'?'Welcome back.':'Create your account.'}</h1><p className="page-lead">A calmer, clearer way to manage business billing.</p>{error&&<Alert type="error" text={error} close={()=>setError('')}/ >}{info&&<Alert type="success" text={info} close={()=>setInfo('')}/ >}<form className="stack-form" onSubmit={submit}><label>Email address<input type="email" required autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/></label><label>Password<input type="password" minLength={8} required value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 8 characters"/></label><button className="primary-button full-button" disabled={busy}>{busy?'Please wait…':mode==='login'?'Sign in':'Create account'} →</button></form><p className="auth-switch">{mode==='login'?'New to Jark-Invoice?':'Already have an account?'} <button onClick={()=>setMode(mode==='login'?'signup':'login')}>{mode==='login'?'Create an account':'Sign in'}</button></p><p className="muted-small">Your billing records are private to your authenticated account.</p></div></div>}
+function InvoiceTable({rows,clients,currency,open}:{rows:Invoice[];clients:Client[];currency:string;open:(x:Invoice)=>void}){return <div className="table-wrap"><table><thead><tr><th>INVOICE</th><th>CLIENT</th><th>ISSUED</th><th>DUE</th><th>STATUS</th><th className="align-right">TOTAL</th></tr></thead><tbody>{rows.map(x=><tr key={x.id} className="click-row" onClick={()=>open(x)}><td><strong>{x.invoice_number}</strong></td><td>{clients.find(c=>c.id===x.client_id)?.client_name??'Client'}</td><td>{date(x.issue_date)}</td><td>{x.due_date?date(x.due_date):'—'}</td><td><span className={'status-tag '+x.status}>{cap(x.status)}</span></td><td className="align-right amount-cell">{formatMoney(Number(x.total),currency)}</td></tr>)}</tbody></table></div>}
+function InvoiceList({invoices,clients,currency,open,create}:{invoices:Invoice[];clients:Client[];currency:string;open:(x:Invoice)=>void;create:()=>void}){const [filter,setFilter]=useState('all');const rows=invoices.filter(x=>filter==='all'||x.status===filter);return <><div className="filter-row"><div className="filter-tabs">{['all','draft','sent','paid','overdue','cancelled'].map(x=><button key={x} className={filter===x?'selected':''} onClick={()=>setFilter(x)}>{cap(x)}</button>)}</div><span>{rows.length} records</span></div><section className="content-card">{rows.length?<InvoiceTable rows={rows} clients={clients} currency={currency} open={open}/>:<Empty title="No matching invoices" description="There are no invoices in this view yet." action={filter==='all'?'Create invoice':'Show all'} click={filter==='all'?create:()=>setFilter('all')}/>}</section></>}
+function Modal({title,subtitle,close,children,wide=false}:{title:string;subtitle:string;close:()=>void;children:ReactNode;wide?:boolean}){return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}><div className={'modal-panel '+(wide?'wide-modal':'')}><div className="modal-header"><div><div className="eyebrow">JARK-INVOICE</div><h2>{title}</h2><p>{subtitle}</p></div><button className="modal-close" onClick={close}>×</button></div>{children}</div></div>}
+function ClientModal({client,close,saved}:{client:Client|null;close:()=>void;saved:()=>Promise<void>}){const [f,setF]=useState({client_name:client?.client_name??'',company_name:client?.company_name??'',email:client?.email??'',phone:client?.phone??'',billing_address:client?.billing_address??'',notes:client?.notes??''}),[busy,setBusy]=useState(false),[error,setError]=useState('');function set(k:keyof typeof f,v:string){setF(o=>({...o,[k]:v}))}async function submit(e:FormEvent){e.preventDefault();if(!supabase)return;setBusy(true);const payload={...f,client_name:f.client_name.trim(),company_name:f.company_name||null,email:f.email||null,phone:f.phone||null,billing_address:f.billing_address||null,notes:f.notes||null};const r=client?await supabase.from('clients').update(payload).eq('id',client.id):await supabase.from('clients').insert(payload);if(r.error){setError(r.error.message);setBusy(false)}else await saved()}return <Modal title={client?'Edit client':'Add a client'} subtitle="Client details are private to your workspace." close={close}><form className="stack-form" onSubmit={submit}><label>Client name *<input required value={f.client_name} onChange={e=>set('client_name',e.target.value)}/></label><label>Company name<input value={f.company_name} onChange={e=>set('company_name',e.target.value)}/></label><div className="form-grid"><label>Email<input type="email" value={f.email} onChange={e=>set('email',e.target.value)}/></label><label>Phone<input value={f.phone} onChange={e=>set('phone',e.target.value)}/></label></div><label>Billing address<textarea rows={2} value={f.billing_address} onChange={e=>set('billing_address',e.target.value)}/></label><label>Internal notes<textarea rows={2} value={f.notes} onChange={e=>set('notes',e.target.value)}/></label>{error&&<Alert type="error" text={error} close={()=>setError('')}/ >}<div className="modal-actions"><button type="button" className="secondary-button" onClick={close}>Cancel</button><button className="primary-button" disabled={busy}>{busy?'Saving…':'Save client'}</button></div></form></Modal>}
+function InvoiceModal({business,clients,number,close,saved}:{business:Business;clients:Client[];number:string;close:()=>void;saved:()=>Promise<void>}){const [client,setClient]=useState(clients[0]?.id??''),[no,setNo]=useState(number),[issued,setIssued]=useState(today),[due,setDue]=useState(''),[notes,setNotes]=useState(''),[items,setItems]=useState<Item[]>([blankItem()]),[busy,setBusy]=useState(false),[error,setError]=useState('');const total=items.reduce((s,x)=>s+calculateLineTotal(Number(x.quantity),Number(x.unit_price),Number(x.discount_rate),Number(x.tax_rate)),0);function change(i:number,k:keyof Item,v:string){setItems(a=>a.map((x,n)=>n===i?{...x,[k]:k==='description'?v:Number(v)}:x))}async function submit(e:FormEvent){e.preventDefault();if(!supabase)return;if(!client){setError('Add a client first.');return}if(items.some(x=>!x.description.trim()||x.quantity<=0||x.unit_price<0||x.discount_rate<0||x.discount_rate>100||x.tax_rate<0)){setError('Check the line items and rates.');return}setBusy(true);setError('');const ins=await supabase.from('invoices').insert({business_profile_id:business.id,client_id:client,invoice_number:no.trim(),issue_date:issued,due_date:due||null,currency:business.default_currency,status:'draft',notes:notes||null,payment_instructions:business.payment_instructions}).select('id').single();if(ins.error){setError(ins.error.message);setBusy(false);return}const rows=items.map((x,i)=>({invoice_id:ins.data.id,description:x.description.trim(),quantity:x.quantity,unit_price:x.unit_price,discount_rate:x.discount_rate,tax_rate:x.tax_rate,sort_order:i}));const r=await supabase.from('invoice_items').insert(rows);if(r.error){await supabase.from('invoices').delete().eq('id',ins.data.id);setError(r.error.message);setBusy(false);return}await saved()}return <Modal title="Create invoice" subtitle="Save a draft, review it, then mark it as sent." close={close} wide><form className="stack-form" onSubmit={submit}><div className="form-grid"><label>Client *<select value={client} onChange={e=>setClient(e.target.value)} required><option value="">Choose client</option>{clients.map(c=><option key={c.id} value={c.id}>{c.client_name}</option>)}</select></label><label>Invoice number *<input required value={no} onChange={e=>setNo(e.target.value)}/></label><label>Issue date<input type="date" required value={issued} onChange={e=>setIssued(e.target.value)}/></label><label>Due date<input type="date" min={issued} value={due} onChange={e=>setDue(e.target.value)}/></label></div><div className="line-items-head"><strong>Line items</strong><button type="button" className="text-link" onClick={()=>setItems(a=>[...a,blankItem()])}>＋ Add line</button></div>{items.map((x,i)=><div className="invoice-line" key={i}><label className="line-description">Description<input required value={x.description} onChange={e=>change(i,'description',e.target.value)} placeholder="Service or product"/></label><label>Qty<input type="number" min=".001" step=".001" value={x.quantity} onChange={e=>change(i,'quantity',e.target.value)}/></label><label>Unit price<input type="number" min="0" step=".01" value={x.unit_price} onChange={e=>change(i,'unit_price',e.target.value)}/></label><label>Discount %<input type="number" min="0" max="100" step=".01" value={x.discount_rate} onChange={e=>change(i,'discount_rate',e.target.value)}/></label><label>Tax %<input type="number" min="0" step=".01" value={x.tax_rate} onChange={e=>change(i,'tax_rate',e.target.value)}/></label><button type="button" className="remove-line" disabled={items.length===1} onClick={()=>setItems(a=>a.filter((_,n)=>n!==i))}>×</button></div>)}<label>Notes<textarea rows={2} value={notes} onChange={e=>setNotes(e.target.value)}/></label><div className="estimate-total"><span>Estimated total<small>Database recalculates the final total.</small></span><strong>{formatMoney(total,business.default_currency)}</strong></div>{error&&<Alert type="error" text={error} close={()=>setError('')}/ >}<div className="modal-actions"><button type="button" className="secondary-button" onClick={close}>Cancel</button><button className="primary-button" disabled={busy||!clients.length}>{busy?'Creating…':'Save invoice draft'}</button></div>{!clients.length&&<p className="muted-small">Add a client before creating an invoice.</p>}</form></Modal>}
+function Preview({invoice,business,client,close,changed}:{invoice:Invoice;business:Business|null;client?:Client;close:()=>void;changed:(s:string)=>Promise<void>}){const [busy,setBusy]=useState(false);const balance=Math.max(0,Number(invoice.total)-Number(invoice.amount_paid));async function status(s:string){if(!supabase)return;setBusy(true);const r=await supabase.from('invoices').update({status:s,amount_paid:s==='paid'?invoice.total:invoice.amount_paid}).eq('id',invoice.id);if(r.error){setBusy(false);alert(r.error.message)}else await changed('Invoice status updated.');setBusy(false)}return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}><div className="modal-panel preview-modal"><div className="modal-header no-print"><div><div className="eyebrow">INVOICE PREVIEW</div><h2>{invoice.invoice_number}</h2></div><button className="modal-close" onClick={close}>×</button></div><div className="invoice-paper"><div className="invoice-paper-top"><div><div className="invoice-brand">jark<span>.</span></div><small>INVOICE</small></div><div className="invoice-paper-number"><strong>{invoice.invoice_number}</strong><span>{cap(invoice.status)}</span></div></div><div className="invoice-parties"><div><small>FROM</small><strong>{business?.business_name}</strong><span>{business?.email}</span><span>{business?.phone}</span><span>{business?.address}</span></div><div><small>BILL TO</small><strong>{client?.client_name??'Client'}</strong><span>{client?.company_name}</span><span>{client?.email}</span><span>{client?.billing_address}</span></div></div><div className="invoice-meta"><div><small>ISSUE DATE</small><strong>{date(invoice.issue_date)}</strong></div><div><small>DUE DATE</small><strong>{invoice.due_date?date(invoice.due_date):'Upon receipt'}</strong></div><div><small>CURRENCY</small><strong>{invoice.currency}</strong></div></div><table className="paper-table"><thead><tr><th>DESCRIPTION</th><th>QTY</th><th>UNIT PRICE</th><th className="align-right">TOTAL</th></tr></thead><tbody>{invoice.items.map((x,i)=><tr key={x.id??i}><td>{x.description}</td><td>{x.quantity}</td><td>{formatMoney(Number(x.unit_price),invoice.currency)}</td><td className="align-right">{formatMoney(Number(x.line_total??calculateLineTotal(Number(x.quantity),Number(x.unit_price),Number(x.discount_rate),Number(x.tax_rate))),invoice.currency)}</td></tr>)}</tbody></table><div className="paper-totals"><div><span>Subtotal</span><strong>{formatMoney(Number(invoice.subtotal),invoice.currency)}</strong></div><div><span>Discount</span><strong>− {formatMoney(Number(invoice.discount_total),invoice.currency)}</strong></div><div><span>Tax</span><strong>{formatMoney(Number(invoice.tax_total),invoice.currency)}</strong></div><div className="grand-total"><span>Total due</span><strong>{formatMoney(Number(invoice.total),invoice.currency)}</strong></div><div className="balance-total"><span>Balance</span><strong>{formatMoney(balance,invoice.currency)}</strong></div></div>{invoice.notes&&<div className="paper-notes"><small>NOTES</small><p>{invoice.notes}</p></div>}{invoice.payment_instructions&&<div className="paper-notes"><small>PAYMENT INFORMATION</small><p>{invoice.payment_instructions}</p></div>}<div className="paper-thanks">Thank you for your business.</div></div><div className="modal-actions no-print"><button className="secondary-button" onClick={close}>Close</button><button className="secondary-button" onClick={()=>window.print()}>Print / Save PDF</button>{!['sent','paid','cancelled'].includes(invoice.status)&&<button className="secondary-button" disabled={busy} onClick={()=>void status('sent')}>Mark sent</button>}{invoice.status!=='paid'&&invoice.status!=='cancelled'&&<button className="primary-button" disabled={busy} onClick={()=>void status('paid')}>Mark paid</button>}</div></div></div>}
+function BusinessForm({onSaved}:{onSaved:()=>Promise<void>}){const [f,setF]=useState({business_name:'',email:'',phone:'',address:'',default_currency:'KES',invoice_prefix:'INV',default_payment_terms:'Due within 14 days',payment_instructions:''}),[busy,setBusy]=useState(false),[error,setError]=useState('');function set(k:keyof typeof f,v:string){setF(o=>({...o,[k]:v}))}async function submit(e:FormEvent){e.preventDefault();if(!supabase)return;setBusy(true);const r=await supabase.from('business_profiles').insert({...f,business_name:f.business_name.trim(),email:f.email||null,phone:f.phone||null,address:f.address||null,invoice_prefix:f.invoice_prefix.trim().toUpperCase(),default_payment_terms:f.default_payment_terms||null,payment_instructions:f.payment_instructions||null});if(r.error){setError(r.error.message);setBusy(false)}else await onSaved()}return <div className="subpage setup-page"><div className="eyebrow">FIRST-TIME SETUP</div><h1>Set up your business.</h1><p className="page-lead">These details appear on your invoices. You can update them at any time.</p><form className="content-card setup-form-card stack-form" onSubmit={submit}><div className="form-intro"><div className="form-icon">⌂</div><div><h2>Business details</h2><p>Enter the sender information clients should see.</p></div></div><label>Business or trading name *<input required value={f.business_name} onChange={e=>set('business_name',e.target.value)} placeholder="Your business name"/></label><div className="form-grid"><label>Business email<input type="email" value={f.email} onChange={e=>set('email',e.target.value)}/></label><label>Phone<input value={f.phone} onChange={e=>set('phone',e.target.value)}/></label><label>Default currency<select value={f.default_currency} onChange={e=>set('default_currency',e.target.value)}>{['KES','USD','EUR','GBP','UGX','TZS'].map(x=><option key={x}>{x}</option>)}</select></label><label>Invoice prefix<input required maxLength={12} value={f.invoice_prefix} onChange={e=>set('invoice_prefix',e.target.value)}/></label></div><label>Business address<textarea rows={2} value={f.address} onChange={e=>set('address',e.target.value)}/></label><label>Default payment terms<input value={f.default_payment_terms} onChange={e=>set('default_payment_terms',e.target.value)}/></label><label>Payment instructions<textarea rows={2} value={f.payment_instructions} onChange={e=>set('payment_instructions',e.target.value)}/></label>{error&&<Alert type="error" text={error} close={()=>setError('')}/ >}<div className="modal-actions"><span className="muted-small">No sample financial records are created.</span><button className="primary-button" disabled={busy}>{busy?'Saving…':'Save business profile →'}</button></div></form></div>}
+function BusinessSettings({business,saved}:{business:Business;saved:()=>Promise<void>}){const [f,setF]=useState({business_name:business.business_name,email:business.email??'',phone:business.phone??'',address:business.address??'',default_currency:business.default_currency,invoice_prefix:business.invoice_prefix,default_payment_terms:business.default_payment_terms??'',payment_instructions:business.payment_instructions??''}),[busy,setBusy]=useState(false),[error,setError]=useState('');function set(k:keyof typeof f,v:string){setF(o=>({...o,[k]:v}))}async function submit(e:FormEvent){e.preventDefault();if(!supabase)return;setBusy(true);const r=await supabase.from('business_profiles').update({...f,business_name:f.business_name.trim(),invoice_prefix:f.invoice_prefix.trim().toUpperCase()}).eq('id',business.id);if(r.error){setError(r.error.message);setBusy(false)}else await saved()}return <div className="subpage"><div className="eyebrow">WORKSPACE SETTINGS</div><h1>Business profile</h1><p className="page-lead">Changes apply to new invoices. Existing invoices retain their saved details.</p><form className="content-card setup-form-card stack-form" onSubmit={submit}><div className="form-intro"><div className="form-icon">⌂</div><div><h2>Business details</h2><p>Default sender details and payment terms.</p></div></div><label>Business name *<input required value={f.business_name} onChange={e=>set('business_name',e.target.value)}/></label><div className="form-grid"><label>Email<input type="email" value={f.email} onChange={e=>set('email',e.target.value)}/></label><label>Phone<input value={f.phone} onChange={e=>set('phone',e.target.value)}/></label><label>Currency<select value={f.default_currency} onChange={e=>set('default_currency',e.target.value)}>{['KES','USD','EUR','GBP','UGX','TZS'].map(x=><option key={x}>{x}</option>)}</select></label><label>Invoice prefix<input required maxLength={12} value={f.invoice_prefix} onChange={e=>set('invoice_prefix',e.target.value)}/></label></div><label>Address<textarea rows={2} value={f.address} onChange={e=>set('address',e.target.value)}/></label><label>Payment terms<input value={f.default_payment_terms} onChange={e=>set('default_payment_terms',e.target.value)}/></label><label>Payment instructions<textarea rows={2} value={f.payment_instructions} onChange={e=>set('payment_instructions',e.target.value)}/></label>{error&&<Alert type="error" text={error} close={()=>setError('')}/ >}<div className="modal-actions"><button className="primary-button" disabled={busy}>{busy?'Saving…':'Save changes'}</button></div></form></div>}
