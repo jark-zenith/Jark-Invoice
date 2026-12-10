@@ -32,7 +32,7 @@ Use the JSON structure in `examples/sample-invoice.json` as a shape reference, n
 - `quantity` (required, positive)
 - `unit_price` (required, non-negative)
 - `discount_rate` (optional percentage, defaults to 0)
-- `tax_rate` (optional percentage, defaults to 0 only if no tax is applicable or the user explicitly supplied zero)
+- `tax_rate` (required percentage; use 0 only when the user explicitly confirms no tax applies)
 
 Top-level fields include invoice number, dates, currency, issuer, client, payment terms/instructions, notes, and amount paid.
 
