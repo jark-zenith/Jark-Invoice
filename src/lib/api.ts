@@ -32,7 +32,7 @@ async function request(path: string, init: RequestInit = {}) {
   if (current?.access_token) headers.set('Authorization', 'Bearer ' + current.access_token);
   const response = await fetch(API_URL + '/api' + path, { ...init, headers });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || 'Request failed. Please try again.');
+  if (!response.ok) { if (response.status === 401 && current?.access_token) saveSession(null); throw new Error(payload.error || 'Request failed. Please try again.'); }
   return payload;
 }
 
@@ -70,7 +70,7 @@ class Query {
       return { data: null, error: e instanceof Error ? e : new Error('Request failed.') };
     }
   }
-  then(resolve: any, reject: any) { return this.execute().then(resolve, reject); }
+  then<TResult1 = Result<any>, TResult2 = never>(onfulfilled?: ((value: Result<any>) => TResult1 | PromiseLike<TResult1>) | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null): Promise<TResult1 | TResult2> { return this.execute().then(onfulfilled ?? undefined, onrejected ?? undefined); }
 }
 
 export const supabase = {
@@ -79,7 +79,7 @@ export const supabase = {
     async getSession() { return { data: { session: readSession() }, error: null }; },
     onAuthStateChange(callback: (event: string, value: Session | null) => void) {
       listeners.add(callback);
-      return { data: { subscription: { unsubscribe: () => listeners.delete(callback) } } };
+      return { data: { subscription: { unsubscribe: () => { listeners.delete(callback); } } } };
     },
     async signInWithPassword({email,password}:{email:string;password:string}) {
       try { const data = await request('/auth/login', {method:'POST',body:JSON.stringify({email,password})}); saveSession(data.session); return {data:{session:data.session,user:data.session.user},error:null}; }
