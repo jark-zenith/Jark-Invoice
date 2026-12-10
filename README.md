@@ -50,3 +50,12 @@ Phase One excludes payment processing, automated email delivery, tax/legal advic
 - Archive clients rather than deleting records referenced by invoices.
 - Do not seed fabricated financial records.
 - Do not use existing production projects as the Jark-Invoice database.
+
+
+## Render deployment
+
+Jark-Invoice uses a Render-hosted Node API and PostgreSQL database. The API handles account registration/sign-in, owner-scoped data access, invoice calculations, and manual payment records. The frontend calls the API using `VITE_API_URL`.
+
+The Render Blueprint is defined in `render.yaml`. It provisions or adopts the dedicated `jark-invoice-db` database, deploys `jark-invoice-api`, and configures the static frontend. The API creates its idempotent database schema at startup.
+
+**Important:** the free Render PostgreSQL plan expires after 30 days. Export or upgrade the database before its expiry to avoid losing access to stored records. Do not store production financial records on the temporary free database without a backup/upgrade plan.
