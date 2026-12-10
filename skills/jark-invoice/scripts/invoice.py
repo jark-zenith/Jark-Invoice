@@ -72,7 +72,9 @@ def calculate(data: dict) -> dict:
         quantity = money(item.get("quantity"), f"items[{index}].quantity")
         unit_price = money(item.get("unit_price"), f"items[{index}].unit_price")
         discount_rate = money(item.get("discount_rate", 0), f"items[{index}].discount_rate")
-        tax_rate = money(item.get("tax_rate", 0), f"items[{index}].tax_rate")
+        if "tax_rate" not in item:
+            raise ValueError(f"Item {index} tax_rate must be supplied; use 0 only when the user confirms no tax applies")
+        tax_rate = money(item.get("tax_rate"), f"items[{index}].tax_rate")
         if quantity <= 0:
             raise ValueError(f"Item {index} quantity must be greater than zero")
         if unit_price < 0:
@@ -123,11 +125,11 @@ def calculate(data: dict) -> dict:
         except ValueError:
             raise ValueError("due_date must use YYYY-MM-DD") from None
         today = date.today()
-        if status != "cancelled" and status != "draft" and outstanding > 0 and due < today:
+        if status not in {"cancelled", "draft"} and outstanding > 0 and due < today:
             status = "overdue"
-        elif status != "cancelled" and amount_paid >= total:
+        elif status not in {"cancelled", "draft"} and total > 0 and amount_paid >= total:
             status = "paid"
-        elif status != "cancelled" and amount_paid > 0:
+        elif status not in {"cancelled", "draft"} and amount_paid > 0:
             status = "partial"
 
     return {
