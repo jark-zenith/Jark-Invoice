@@ -54,6 +54,7 @@ function auth(req, res, next) {
     res.status(401).json({ error: 'Your session has expired. Please sign in again.' });
   }
 }
+function logFailure(scope, e) { console.error('[Jark-Invoice]', scope, { code: e?.code || 'unknown', message: e?.message || 'Unknown error' }); }
 function safeMessage(e) {
   if (e?.code === '23505') return 'That record already exists. Check the invoice number or business profile.';
   if (e?.code === '23503') return 'This record references a missing or inaccessible record.';
@@ -81,6 +82,7 @@ app.post('/api/auth/signup', async (req, res) => {
     const result = await pool.query('INSERT INTO users(email,password_hash) VALUES($1,$2) RETURNING id,email', [email, hash]);
     res.status(201).json({ session: issueSession(result.rows[0]) });
   } catch (e) {
+    logFailure('auth.signup', e);
     if (e?.code === '23505') return res.status(409).json({ error: 'An account with this email already exists. Sign in instead.' });
     res.status(500).json({ error: safeMessage(e) });
   }
@@ -94,7 +96,7 @@ app.post('/api/auth/login', async (req, res) => {
     const user = result.rows[0];
     if (!user || !(await bcrypt.compare(password, user.password_hash))) return res.status(401).json({ error: 'Email or password is incorrect.' });
     res.json({ session: issueSession(user) });
-  } catch (e) { res.status(500).json({ error: safeMessage(e) }); }
+  } catch (e) { logFailure('auth.login', e); res.status(500).json({ error: safeMessage(e) }); }
 });
 
 app.get('/api/auth/me', auth, (req, res) => res.json({ user: req.user }));
@@ -186,6 +188,7 @@ app.use('/api/:table', auth, async (req, res) => {
       throw e;
     } finally { client.release(); }
   } catch (e) {
+    logFailure('data.' + table + '.' + req.method, e);
     const status = e?.message === 'No writable fields supplied.' ? 400 : 500;
     res.status(status).json({ error: status === 400 ? e.message : safeMessage(e) });
   }
