@@ -25,7 +25,8 @@ services:
       - key: CLIENT_ORIGIN
         value: https://jark-invoice.onrender.com
 
-  - type: static
+  - type: web
+    runtime: static
     name: jark-invoice
     buildCommand: npm install && npm run build
     staticPublishPath: ./dist
