@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import type { Session } from '@supabase/supabase-js'
-import { supabase, hasSupabaseConfig } from './lib/supabase'
+import type { Session } from './lib/api'
+import { supabase } from './lib/api'
 import { formatMoney, calculateLineTotal } from './lib/money'
 
 type Page = 'Overview' | 'Invoices' | 'Clients' | 'Business profile'
@@ -31,7 +31,6 @@ export default function App(){
   setBusiness(b.data as Business|null);setClients((c.data??[]) as Client[]);setInvoices(rows.map(x=>({...x,items:its.filter(y=>y.invoice_id===x.id)})) as Invoice[])
  }catch(e){setError(err(e))}finally{setLoading(false)}}
  const go=(p:Page)=>{setPage(p);setMenu(false);setNotice('')}
- if(!hasSupabaseConfig)return <div className="auth-shell"><div className="auth-card"><Brand/><div className="eyebrow">BACKEND CONNECTION</div><h1>Your workspace is almost ready.</h1><p className="page-lead">The interface is ready. Connect the dedicated Supabase project in Render with the public URL and publishable key.</p><div className="code-panel">VITE_SUPABASE_URL<br/>VITE_SUPABASE_ANON_KEY</div><p className="muted-small">Never place a service-role or secret key in browser configuration.</p></div></div>
  if(!ready)return <div className="loading-screen"><Brand/>Preparing your workspace…</div>
  if(!session)return <Auth/>
  const active=invoices.filter(x=>x.status!=='cancelled'),sum=(xs:Invoice[],f:(x:Invoice)=>number)=>xs.reduce((a,x)=>a+f(x),0)
